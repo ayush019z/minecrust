@@ -2,7 +2,13 @@
 
 A lightweight Minecraft launcher for Windows built with Rust, Tauri 2, and React.
 
+![Minecrust screenshot](docs/screenshot.jpg)
+
 I wanted a launcher that opens fast, stays out of the way while playing, and handles vanilla plus modded setups without Electron bloat.
+
+## Download
+
+Grab the latest `minecrust.exe` from [Releases](https://github.com/ayush019z/minecrust/releases) (Windows 10/11 x64). Windows 11 already includes WebView2.
 
 ## What works
 
