@@ -1,6 +1,6 @@
 [package]
 name = "minecrust"
-version = "0.2.0"
+version = "1.0.2"
 edition = "2024"
 description = "Fast Minecraft launcher built with Rust, Tauri 2, and React"
 

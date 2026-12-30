@@ -509,6 +509,36 @@ fn ms_sign_out(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn save_offline_skin(state: State<'_, AppState>, base64_png: String) -> Result<String, String> {
+    let dir = state.paths.root.join("skins");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let clean = base64_png
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(&base64_png);
+    let path = dir.join("offline.b64");
+    std::fs::write(&path, clean).map_err(|e| e.to_string())?;
+    Ok(format!("data:image/png;base64,{clean}"))
+}
+
+#[tauri::command]
+fn load_offline_skin(state: State<'_, AppState>) -> Option<String> {
+    let path = state.paths.root.join("skins").join("offline.b64");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(format!("data:image/png;base64,{trimmed}"))
+    }
+}
+
+#[tauri::command]
+fn clear_offline_skin(state: State<'_, AppState>) {
+    let path = state.paths.root.join("skins").join("offline.b64");
+    let _ = std::fs::remove_file(path);
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     Command::new("cmd")
         .args(["/C", "start", "", &url])
@@ -556,6 +586,9 @@ pub fn run() {
             ms_complete_login,
             ms_refresh_session,
             ms_sign_out,
+            save_offline_skin,
+            load_offline_skin,
+            clear_offline_skin,
             open_external_url,
         ])
         .run(tauri::generate_context!())

@@ -4,6 +4,7 @@ import * as skinview3d from "skinview3d";
 interface SkinViewerProps {
   uuid?: string | null;
   username?: string;
+  customSkinUrl?: string | null;
   width?: number;
   height?: number;
   className?: string;
@@ -58,6 +59,7 @@ function makeClassicSteveSkin(): string {
 
 export const SkinViewer: React.FC<SkinViewerProps> = ({
   uuid,
+  customSkinUrl,
   width = 220,
   height = 280,
   className = "",
@@ -82,7 +84,9 @@ export const SkinViewer: React.FC<SkinViewerProps> = ({
     viewer.animation.speed = 0.65;
 
     const fallback = makeClassicSteveSkin();
-    if (uuid) {
+    if (customSkinUrl) {
+      viewer.loadSkin(customSkinUrl).catch(() => viewer.loadSkin(fallback));
+    } else if (uuid) {
       const clean = uuid.replace(/-/g, "");
       viewer
         .loadSkin(`https://crafatar.com/skins/${clean}?overlay`)
@@ -94,7 +98,7 @@ export const SkinViewer: React.FC<SkinViewerProps> = ({
     return () => {
       viewer.dispose();
     };
-  }, [uuid, width, height]);
+  }, [uuid, customSkinUrl, width, height]);
 
   return (
     <canvas

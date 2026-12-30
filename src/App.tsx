@@ -173,6 +173,8 @@ export default function App() {
     has_update: boolean;
   } | null>(null);
   const [draggingPack, setDraggingPack] = useState(false);
+  const [offlineSkin, setOfflineSkin] = useState<string | null>(null);
+  const skinInputRef = useRef<HTMLInputElement>(null);
 
   const selected = useMemo(
     () => instances.find((i) => i.id === selectedId) ?? instances[0] ?? null,
@@ -199,6 +201,12 @@ export default function App() {
     });
 
     loadManifest();
+
+    invoke<string | null>("load_offline_skin")
+      .then((s) => {
+        if (s) setOfflineSkin(s);
+      })
+      .catch(() => {});
 
     invoke<{
       current: string;
@@ -987,6 +995,7 @@ export default function App() {
                       <SkinViewer
                         uuid={account?.uuid ?? null}
                         username={account?.username ?? settings.username}
+                        customSkinUrl={!account ? offlineSkin : null}
                         width={220}
                         height={270}
                       />
@@ -994,6 +1003,55 @@ export default function App() {
                     <span className="mt-1 text-[11px] text-[#6f776b]">
                       Drag to rotate · {account ? account.username : settings.username}
                     </span>
+                    {!account && (
+                      <div className="mt-3 flex w-full gap-1.5">
+                        <input
+                          ref={skinInputRef}
+                          type="file"
+                          accept="image/png"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = async () => {
+                              const dataUrl = String(reader.result);
+                              try {
+                                const saved = await invoke<string>("save_offline_skin", {
+                                  base64Png: dataUrl,
+                                });
+                                setOfflineSkin(saved);
+                                toast.success("Offline skin updated");
+                              } catch (err) {
+                                toast.error(String(err));
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = "";
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => skinInputRef.current?.click()}
+                          className="flex-1 rounded-lg border border-white/[0.1] bg-[#1f241f] py-1.5 text-[11px] font-medium text-[#f0f2ee] transition-colors hover:border-[#46c959]/50 hover:text-[#46c959]"
+                        >
+                          Upload .png skin
+                        </button>
+                        {offlineSkin && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("clear_offline_skin");
+                              setOfflineSkin(null);
+                              toast.success("Reset to default Steve skin");
+                            }}
+                            className="rounded-lg border border-white/[0.1] px-2.5 py-1.5 text-[11px] text-[#a8b0a4] hover:border-[#e5534b]/50 hover:text-[#e5534b]"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
