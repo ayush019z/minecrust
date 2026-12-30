@@ -263,7 +263,7 @@ pub async fn install_modpack_from_modrinth(
         .ok_or_else(|| "Modpack version contains no .mrpack file.".to_string())?;
 
     send("Downloading modpack", 0, 1, &file.filename);
-    let mrpack_bytes = client
+    let bytes = client
         .get(&file.url)
         .send()
         .await
@@ -274,6 +274,42 @@ pub async fn install_modpack_from_modrinth(
         .await
         .map_err(|e| e.to_string())?
         .to_vec();
+
+    install_mrpack_bytes(paths, bytes, fallback_title, progress_tx).await
+}
+
+pub async fn install_local_mrpack(
+    paths: &LauncherPaths,
+    file_path: &Path,
+    progress_tx: Option<UnboundedSender<DownloadProgress>>,
+) -> Result<(Instance, Vec<Instance>), String> {
+    let fallback_title = file_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Imported Modpack".to_string());
+    let bytes = tokio::fs::read(file_path)
+        .await
+        .map_err(|e| format!("Failed reading .mrpack file: {e}"))?;
+    install_mrpack_bytes(paths, bytes, &fallback_title, progress_tx).await
+}
+
+async fn install_mrpack_bytes(
+    paths: &LauncherPaths,
+    mrpack_bytes: Vec<u8>,
+    fallback_title: &str,
+    progress_tx: Option<UnboundedSender<DownloadProgress>>,
+) -> Result<(Instance, Vec<Instance>), String> {
+    let send = |stage: &str, done: usize, total: usize, file: &str| {
+        if let Some(tx) = &progress_tx {
+            let _ = tx.send(DownloadProgress {
+                stage: stage.to_string(),
+                done,
+                total,
+                current_file: file.to_string(),
+            });
+        }
+    };
+    let client = http_client()?;
 
     // Parse modrinth.index.json inside the .mrpack zip
     let index: MrpackIndex = {

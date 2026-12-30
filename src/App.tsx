@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, motion } from "framer-motion";
@@ -26,7 +26,23 @@ import {
 import { AnimatedNumber } from "./components/AnimatedNumber";
 import { LanternHero } from "./components/LanternHero";
 import { ModsPanel } from "./components/ModsPanel";
-import { SkinViewer } from "./components/SkinViewer";
+
+const SkinViewer = lazy(() =>
+  import("./components/SkinViewer").then((m) => ({ default: m.SkinViewer }))
+);
+
+function requiredJavaMajor(mcVersion: string): number {
+  const parts = mcVersion.split(".").map((s) => parseInt(s, 10) || 0);
+  const major = parts[0] ?? 1;
+  const minor = parts[1] ?? 0;
+  const patch = parts[2] ?? 0;
+  if (major >= 25) return 21;
+  if (major === 1) {
+    if (minor <= 16) return 8;
+    if (minor <= 19 || (minor === 20 && patch <= 4)) return 17;
+  }
+  return 21;
+}
 import type {
   AppTab,
   AuthAccount,
@@ -150,6 +166,14 @@ export default function App() {
     instance: Instance;
   } | null>(null);
 
+  const [updateInfo, setUpdateInfo] = useState<{
+    current: string;
+    latest: string;
+    url: string;
+    has_update: boolean;
+  } | null>(null);
+  const [draggingPack, setDraggingPack] = useState(false);
+
   const selected = useMemo(
     () => instances.find((i) => i.id === selectedId) ?? instances[0] ?? null,
     [instances, selectedId]
@@ -175,6 +199,17 @@ export default function App() {
     });
 
     loadManifest();
+
+    invoke<{
+      current: string;
+      latest: string;
+      url: string;
+      has_update: boolean;
+    }>("check_for_update")
+      .then((info) => {
+        if (info.has_update) setUpdateInfo(info);
+      })
+      .catch(() => {});
 
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -224,6 +259,32 @@ export default function App() {
         setStatus(`Error: ${e.payload}`);
         setLogs((prev) => [...prev.slice(-799), `[ERROR] ${e.payload}`]);
         toast.error(e.payload);
+      }),
+      listen<{ paths?: string[] }>("tauri://drag-enter", () => setDraggingPack(true)),
+      listen("tauri://drag-leave", () => setDraggingPack(false)),
+      listen<{ paths?: string[] }>("tauri://drag-drop", async (e) => {
+        setDraggingPack(false);
+        const mrpack = e.payload?.paths?.find((p) => p.toLowerCase().endsWith(".mrpack"));
+        if (!mrpack) {
+          toast.error("Drop a .mrpack modpack file to import it");
+          return;
+        }
+        setStatus("Importing local modpack...");
+        try {
+          const [created, all] = await invoke<[Instance, Instance[]]>("import_local_mrpack", {
+            path: mrpack,
+          });
+          setInstances(all);
+          setSelectedId(created.id);
+          setTab("instances");
+          setStatus(`Imported ${created.name}`);
+          toast.success(`Imported "${created.name}" (${created.loader} ${created.version_id})`);
+        } catch (err) {
+          setStatus(`Import failed: ${String(err)}`);
+          toast.error(String(err));
+        } finally {
+          setDownload(null);
+        }
       }),
     ];
 
@@ -914,14 +975,22 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Interactive 3D Skin Viewer */}
+                  {/* Interactive 3D Skin Viewer (lazy-loaded to keep startup fast) */}
                   <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#131613] p-4">
-                    <SkinViewer
-                      uuid={account?.uuid ?? null}
-                      username={account?.username ?? settings.username}
-                      width={220}
-                      height={270}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="flex h-[270px] w-[220px] items-center justify-center text-[12px] text-[#6f776b]">
+                          Loading 3D preview...
+                        </div>
+                      }
+                    >
+                      <SkinViewer
+                        uuid={account?.uuid ?? null}
+                        username={account?.username ?? settings.username}
+                        width={220}
+                        height={270}
+                      />
+                    </Suspense>
                     <span className="mt-1 text-[11px] text-[#6f776b]">
                       Drag to rotate · {account ? account.username : settings.username}
                     </span>
@@ -1111,7 +1180,12 @@ export default function App() {
               <div className="my-5 border-t border-white/[0.08]" />
 
               <div className="space-y-2">
-                <label className="text-[12px] text-[#a8b0a4]">Java runtime</label>
+                <div className="flex items-center justify-between text-[12px]">
+                  <label className="text-[#a8b0a4]">Java runtime</label>
+                  <span className="tabular text-[11px] text-[#6f776b]">
+                    Needs JDK {requiredJavaMajor(selected.version_id)}
+                  </span>
+                </div>
                 <select
                   value={selected.java_path ?? javaRuntimes[0]?.path ?? ""}
                   onChange={(e) => handleUpdateSelected({ java_path: e.target.value })}
@@ -1123,6 +1197,22 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+                {(() => {
+                  const req = requiredJavaMajor(selected.version_id);
+                  const hasReq = javaRuntimes.some((j) => j.major === req || (req >= 17 && j.major > req));
+                  if (hasReq) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleInstallJava(req)}
+                      disabled={download != null}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#f0b429]/40 bg-[#f0b429]/10 py-1.5 text-[11px] font-medium text-[#f0b429] transition-colors hover:bg-[#f0b429]/20 disabled:opacity-40"
+                    >
+                      <Download className="h-3 w-3" />
+                      Install Temurin JDK {req}
+                    </button>
+                  );
+                })()}
               </div>
 
               <div className="my-5 border-t border-white/[0.08]" />
@@ -1205,7 +1295,17 @@ export default function App() {
 
       {/* Bottom status bar */}
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-white/[0.08] bg-[#131613] px-5 text-[12px]">
-        <span className={runningPid != null ? "text-[#46c959]" : "text-[#a8b0a4]"}>{status}</span>
+        <div className="flex items-center gap-3">
+          <span className={runningPid != null ? "text-[#46c959]" : "text-[#a8b0a4]"}>{status}</span>
+          {updateInfo && (
+            <button
+              onClick={() => invoke("open_external_url", { url: updateInfo.url })}
+              className="rounded bg-[#46c959]/15 px-2 py-0.5 text-[11px] font-medium text-[#46c959] transition-colors hover:bg-[#46c959]/25"
+            >
+              Update v{updateInfo.latest} available
+            </button>
+          )}
+        </div>
         <button
           onClick={() => setTab("account")}
           className="rounded px-2 py-0.5 text-[#a8b0a4] transition-colors hover:bg-[#1f241f] hover:text-[#f0f2ee]"
@@ -1217,6 +1317,27 @@ export default function App() {
           )}
         </button>
       </footer>
+
+      {/* Drag-and-drop .mrpack overlay */}
+      <AnimatePresence>
+        {draggingPack && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center border-2 border-dashed border-[#46c959] bg-[#0f110f]/80 backdrop-blur-sm"
+          >
+            <div className="rounded-2xl border border-[#46c959]/40 bg-[#171b17] px-8 py-6 text-center">
+              <div className="text-[16px] font-semibold text-[#f0f2ee]">
+                Drop .mrpack to import modpack
+              </div>
+              <div className="mt-1 text-[12px] text-[#a8b0a4]">
+                Creates a new isolated instance automatically
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Right-click context menu for instance cards */}
       <AnimatePresence>

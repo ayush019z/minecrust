@@ -4,16 +4,16 @@ use backend::auth::{
     AuthAccount, DeviceCodePrompt, complete_device_login, delete_account, load_account,
     refresh_account, save_account, start_device_code,
 };
-use backend::java::{detect_java_runtimes, install_temurin_jdk};
+use backend::java::{detect_java_runtimes, install_temurin_jdk, pick_best_java};
 use backend::launch::{LaunchEvent, prepare_and_launch};
 use backend::models::{
     DownloadProgress, Instance, JavaRuntime, LauncherPaths, Loader, Settings, VersionSummary,
 };
 use backend::modrinth::{
-    ModProject, install_modpack_from_modrinth, install_modrinth_project, list_installed_files,
-    remove_installed_file, search_modrinth,
+    ModProject, install_local_mrpack, install_modpack_from_modrinth, install_modrinth_project,
+    list_installed_files, remove_installed_file, search_modrinth,
 };
-use backend::mojang::{cached_versions, ensure_version_installed, fetch_version_manifest};
+use backend::mojang::{cached_versions, ensure_version_installed, fetch_version_manifest, http_client};
 use backend::storage::{load_instances, load_settings, save_instances, save_settings};
 use serde::Serialize;
 use std::process::Command;
@@ -248,6 +248,87 @@ async fn modrinth_install(
     .await
 }
 
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: String,
+    latest: String,
+    url: String,
+    has_update: bool,
+}
+
+#[tauri::command]
+async fn check_for_update() -> Result<UpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = http_client()?;
+    let json: serde_json::Value = client
+        .get("https://api.github.com/repos/ayush019z/minecrust/releases/latest")
+        .send()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub API error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    let url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/ayush019z/minecrust/releases")
+        .to_string();
+
+    let has_update = !tag.is_empty() && is_newer_version(&tag, &current);
+    Ok(UpdateInfo {
+        current,
+        latest: tag,
+        url,
+        has_update,
+    })
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.split('.')
+            .map(|p| p.parse::<u32>().unwrap_or(0))
+            .collect()
+    };
+    let l = parse(latest);
+    let c = parse(current);
+    for i in 0..l.len().max(c.len()) {
+        let lv = *l.get(i).unwrap_or(&0);
+        let cv = *c.get(i).unwrap_or(&0);
+        if lv != cv {
+            return lv > cv;
+        }
+    }
+    false
+}
+
+#[tauri::command]
+async fn import_local_mrpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(Instance, Vec<Instance>), String> {
+    let paths = state.paths.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadProgress>();
+    let app_clone = app.clone();
+    let forward = tokio::spawn(async move {
+        while let Some(prog) = rx.recv().await {
+            let _ = app_clone.emit("download-progress", prog);
+        }
+    });
+    let res = install_local_mrpack(&paths, std::path::Path::new(&path), Some(tx)).await;
+    let _ = forward.await;
+    res
+}
+
 #[tauri::command]
 async fn modrinth_install_modpack(
     app: AppHandle,
@@ -339,7 +420,7 @@ fn launch_instance(
                 .filter(|s| !s.is_empty())
                 .map(std::path::PathBuf::from)
         })
-        .or_else(|| runtimes.first().map(|j| j.path.clone()))
+        .or_else(|| pick_best_java(&runtimes, &instances[idx].version_id).map(|j| j.path.clone()))
         .ok_or_else(|| "No Java runtime found. Install Java 17 or 21.".to_string())?;
 
     instances[idx].last_played = Some(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
@@ -464,6 +545,8 @@ pub fn run() {
             modrinth_search,
             modrinth_install,
             modrinth_install_modpack,
+            import_local_mrpack,
+            check_for_update,
             list_instance_mods,
             remove_instance_mod,
             get_versions,

@@ -146,6 +146,45 @@ fn parse_major(version: &str) -> u32 {
     }
 }
 
+/// Returns the recommended Java major version for a given Minecraft version ID.
+pub fn required_java_major(mc_version: &str) -> u32 {
+    let mut parts = mc_version.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
+    let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+
+    // Year-based versions like 26.x+ require Java 21+
+    if major >= 25 {
+        return 21;
+    }
+    if major == 1 {
+        if minor <= 16 {
+            return 8;
+        }
+        if minor <= 19 || (minor == 20 && patch <= 4) {
+            return 17;
+        }
+    }
+    21
+}
+
+/// Selects the best matching installed Java runtime for `mc_version`.
+pub fn pick_best_java<'a>(runtimes: &'a [JavaRuntime], mc_version: &str) -> Option<&'a JavaRuntime> {
+    let req = required_java_major(mc_version);
+    // 1. Exact major match
+    if let Some(exact) = runtimes.iter().find(|r| r.major == req) {
+        return Some(exact);
+    }
+    // 2. Nearest higher version (for modern MC)
+    if req >= 17
+        && let Some(higher) = runtimes.iter().filter(|r| r.major > req).min_by_key(|r| r.major)
+    {
+        return Some(higher);
+    }
+    // 3. Fallback to highest available
+    runtimes.first()
+}
+
 /// Downloads and extracts Eclipse Temurin JDK (8, 17, or 21) into `%APPDATA%\minecrust\java\`.
 pub async fn install_temurin_jdk(
     paths: &LauncherPaths,
