@@ -10,8 +10,8 @@ use backend::models::{
     DownloadProgress, Instance, JavaRuntime, LauncherPaths, Loader, Settings, VersionSummary,
 };
 use backend::modrinth::{
-    ModProject, install_modrinth_project, list_installed_files, remove_installed_file,
-    search_modrinth,
+    ModProject, install_modpack_from_modrinth, install_modrinth_project, list_installed_files,
+    remove_installed_file, search_modrinth,
 };
 use backend::mojang::{cached_versions, ensure_version_installed, fetch_version_manifest};
 use backend::storage::{load_instances, load_settings, save_instances, save_settings};
@@ -249,6 +249,26 @@ async fn modrinth_install(
 }
 
 #[tauri::command]
+async fn modrinth_install_modpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    title: String,
+) -> Result<(Instance, Vec<Instance>), String> {
+    let paths = state.paths.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadProgress>();
+    let app_clone = app.clone();
+    let forward = tokio::spawn(async move {
+        while let Some(prog) = rx.recv().await {
+            let _ = app_clone.emit("download-progress", prog);
+        }
+    });
+    let res = install_modpack_from_modrinth(&paths, &project_id, &title, Some(tx)).await;
+    let _ = forward.await;
+    res
+}
+
+#[tauri::command]
 fn list_instance_mods(
     state: State<'_, AppState>,
     instance_id: String,
@@ -443,6 +463,7 @@ pub fn run() {
             install_java,
             modrinth_search,
             modrinth_install,
+            modrinth_install_modpack,
             list_instance_mods,
             remove_instance_mod,
             get_versions,

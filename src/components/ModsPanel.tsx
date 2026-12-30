@@ -5,19 +5,21 @@ import { toast } from "sonner";
 import { Download, Loader2, Package, Search, Trash2 } from "lucide-react";
 import type { Instance, ModProject } from "../types";
 
-type ProjectKind = "mod" | "shader" | "resourcepack";
+type ProjectKind = "mod" | "modpack" | "shader" | "resourcepack";
 
 const KINDS: { id: ProjectKind; label: string; folder: string }[] = [
   { id: "mod", label: "Mods", folder: "mods" },
+  { id: "modpack", label: "Modpacks", folder: "mods" },
   { id: "shader", label: "Shaders", folder: "shaderpacks" },
   { id: "resourcepack", label: "Resource packs", folder: "resourcepacks" },
 ];
 
 interface ModsPanelProps {
   instance: Instance | null;
+  onModpackInstalled?: (created: Instance, all: Instance[]) => void;
 }
 
-export const ModsPanel: React.FC<ModsPanelProps> = ({ instance }) => {
+export const ModsPanel: React.FC<ModsPanelProps> = ({ instance, onModpackInstalled }) => {
   const [kind, setKind] = useState<ProjectKind>("mod");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ModProject[]>([]);
@@ -63,7 +65,24 @@ export const ModsPanel: React.FC<ModsPanelProps> = ({ instance }) => {
   }, [instance?.id, kind]);
 
   const handleInstall = async (p: ModProject) => {
-    if (!instance || installingId) return;
+    if (installingId) return;
+    if (kind === "modpack") {
+      setInstallingId(p.project_id);
+      try {
+        const [created, all] = await invoke<[Instance, Instance[]]>("modrinth_install_modpack", {
+          projectId: p.project_id,
+          title: p.title,
+        });
+        toast.success(`Installed modpack "${created.name}" (${created.loader} ${created.version_id})`);
+        onModpackInstalled?.(created, all);
+      } catch (err) {
+        toast.error(String(err));
+      } finally {
+        setInstallingId(null);
+      }
+      return;
+    }
+    if (!instance) return;
     setInstallingId(p.project_id);
     try {
       const file = await invoke<string>("modrinth_install", {
@@ -119,8 +138,14 @@ export const ModsPanel: React.FC<ModsPanelProps> = ({ instance }) => {
         <div>
           <h1 className="text-[16px] font-semibold text-[#f0f2ee]">Modrinth Browser</h1>
           <p className="text-[12px] text-[#6f776b]">
-            Target: <span className="text-[#a8b0a4]">{instance.name}</span> · {instance.loader}{" "}
-            {instance.version_id}
+            {kind === "modpack" ? (
+              <span>Installs as a new isolated instance (all Minecraft versions)</span>
+            ) : (
+              <>
+                Target: <span className="text-[#a8b0a4]">{instance.name}</span> · {instance.loader}{" "}
+                {instance.version_id}
+              </>
+            )}
           </p>
         </div>
 
@@ -183,8 +208,20 @@ export const ModsPanel: React.FC<ModsPanelProps> = ({ instance }) => {
               Searching Modrinth...
             </div>
           ) : results.length === 0 ? (
-            <div className="flex h-40 items-center justify-center text-[13px] text-[#6f776b]">
-              No matching {kind}s found for {instance.loader} {instance.version_id}.
+            <div className="flex h-40 flex-col items-center justify-center gap-2 text-[13px] text-[#6f776b]">
+              <span>
+                {kind === "modpack"
+                  ? "No matching modpacks found."
+                  : `No matching ${kind}s found for ${instance.loader} ${instance.version_id}.`}
+              </span>
+              {kind === "mod" && (
+                <button
+                  onClick={() => setKind("modpack")}
+                  className="rounded-lg border border-[#46c959]/40 bg-[#46c959]/10 px-3 py-1 text-[12px] text-[#46c959] hover:bg-[#46c959]/20"
+                >
+                  Search Modpacks instead
+                </button>
+              )}
             </div>
           ) : (
             results.map((p) => {

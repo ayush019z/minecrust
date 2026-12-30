@@ -672,7 +672,17 @@ export default function App() {
                 </div>
               )}
 
-              {tab === "mods" && <ModsPanel instance={selected} />}
+              {tab === "mods" && (
+                <ModsPanel
+                  instance={selected}
+                  onModpackInstalled={(created, all) => {
+                    setInstances(all);
+                    setSelectedId(created.id);
+                    setTab("instances");
+                    setStatus(`Installed ${created.name}`);
+                  }}
+                />
+              )}
 
               {tab === "versions" && (
                 <>
@@ -1040,7 +1050,8 @@ export default function App() {
           </AnimatePresence>
         </div>
 
-        {/* Right Inspector */}
+        {/* Right Inspector (hidden on Mods tab for full breathing room) */}
+        {tab !== "mods" && (
         <aside className="flex w-[310px] shrink-0 flex-col border-l border-white/[0.08] bg-[#131613] p-5">
           {selected ? (
             <>
@@ -1150,6 +1161,7 @@ export default function App() {
             <p className="text-[13px] text-[#6f776b]">Select an instance.</p>
           )}
         </aside>
+        )}
       </main>
 
       {/* Floating Launch / Download Progress Dock */}
